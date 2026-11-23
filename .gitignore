@@ -1,0 +1,12 @@
+# Environment dan data rahasia
+.env
+
+# Git
+.git
+
+# File sementara
+*.log
+*.tmp
+
+# Konfigurasi editor
+.vscode/
