@@ -62,6 +62,14 @@ docker compose up -d
 ### 6. Database
 Database menggunakan MySQL 8.4 dan dikelola melalui Docker Compose. Data database disimpan menggunakan named volume agar tetap tersedia ketika container dihentikan.
 
+Jika database sudah pernah dibuat sebelum fitur gambar komponen ditambahkan, jalankan migrasi satu kali pada MySQL:
+
+```sql
+ALTER TABLE komponen ADD COLUMN gambar_path VARCHAR(255) NULL AFTER satuan;
+```
+
+File migrasi tersedia di `db/migrations/001_gambar_komponen.sql`. Instalasi database baru sudah mendapatkan kolom ini dari `db/init.sql`. Gambar yang diunggah disimpan di `src/uploads/komponen` dan ikut bertahan di folder proyek.
+
 ### 7. Pengguna
 Aplikasi memiliki dua jenis pengguna:
 - Admin: mengelola seluruh data inventaris dan transaksi.

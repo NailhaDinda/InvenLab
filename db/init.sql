@@ -11,7 +11,8 @@ CREATE TABLE kotak (
 CREATE TABLE komponen (
     id INT AUTO_INCREMENT PRIMARY KEY,
     nama_komponen VARCHAR(100) NOT NULL UNIQUE,
-    satuan VARCHAR(30) NOT NULL DEFAULT 'buah'
+    satuan VARCHAR(30) NOT NULL DEFAULT 'buah',
+    gambar_path VARCHAR(255) NULL
 ) ENGINE=InnoDB;
 
 -- Tabel 3: Isi komponen setiap kotak
