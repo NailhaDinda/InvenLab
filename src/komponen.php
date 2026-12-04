@@ -6,29 +6,129 @@ require_once 'koneksi.php';
 $pesan = '';
 $jenis_pesan = '';
 
+function simpanGambarKomponen($berkas) {
+    if ($berkas['error'] !== UPLOAD_ERR_OK) {
+        throw new RuntimeException('Gambar gagal diunggah. Silakan coba lagi.');
+    }
+
+    if ($berkas['size'] > 2 * 1024 * 1024) {
+        throw new RuntimeException('Ukuran gambar maksimal 2 MB.');
+    }
+
+    $info_gambar = @getimagesize($berkas['tmp_name']);
+    $pemeriksa_mime = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $pemeriksa_mime->file($berkas['tmp_name']);
+    $ekstensi_berdasarkan_mime = [
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+    ];
+
+    if (!$info_gambar || ($info_gambar['mime'] ?? '') !== $mime || !isset($ekstensi_berdasarkan_mime[$mime])) {
+        throw new RuntimeException('Format gambar harus JPG, PNG, atau WebP.');
+    }
+
+    if ($info_gambar[0] > 6000 || $info_gambar[1] > 6000) {
+        throw new RuntimeException('Dimensi gambar maksimal 6000 × 6000 piksel.');
+    }
+
+    $direktori_gambar = __DIR__ . '/uploads/komponen';
+    if (!is_dir($direktori_gambar) && !mkdir($direktori_gambar, 0755, true) && !is_dir($direktori_gambar)) {
+        throw new RuntimeException('Folder penyimpanan gambar tidak dapat dibuat.');
+    }
+
+    $nama_file = bin2hex(random_bytes(16)) . '.' . $ekstensi_berdasarkan_mime[$mime];
+    if (!move_uploaded_file($berkas['tmp_name'], $direktori_gambar . '/' . $nama_file)) {
+        throw new RuntimeException('Gambar gagal disimpan.');
+    }
+
+    return 'uploads/komponen/' . $nama_file;
+}
+
+function hapusGambarKomponen($path) {
+    $awalan = 'uploads/komponen/';
+    if (!is_string($path) || !str_starts_with($path, $awalan)) {
+        return;
+    }
+
+    $nama_file = substr($path, strlen($awalan));
+    if ($nama_file !== '' && basename($nama_file) === $nama_file) {
+        @unlink(__DIR__ . '/' . $awalan . $nama_file);
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $aksi = $_POST['aksi'] ?? 'tambah';
     $nama = trim($_POST['nama_komponen'] ?? '');
     $satuan = trim($_POST['satuan'] ?? 'buah');
+    $berkas_gambar = $_FILES['gambar'] ?? null;
+    $path_gambar_baru = null;
+    $id_komponen = filter_var($_POST['id_komponen'] ?? null, FILTER_VALIDATE_INT);
 
     if ($nama === '' || $satuan === '') {
         $pesan = 'Nama komponen dan satuan harus diisi.';
         $jenis_pesan = 'error';
+    } elseif ($aksi === 'edit' && ($id_komponen === false || $id_komponen === null || $id_komponen <= 0)) {
+        $pesan = 'Data komponen yang akan diedit tidak valid.';
+        $jenis_pesan = 'error';
+    } elseif (!in_array($aksi, ['tambah', 'edit'], true)) {
+        $pesan = 'Aksi tidak dikenali.';
+        $jenis_pesan = 'error';
     } else {
         try {
+            if ($berkas_gambar && $berkas_gambar['error'] !== UPLOAD_ERR_NO_FILE) {
+                $path_gambar_baru = simpanGambarKomponen($berkas_gambar);
+            }
+
+            if ($aksi === 'edit') {
+                $stmt = $koneksi->prepare("SELECT gambar_path FROM komponen WHERE id = ?");
+                $stmt->execute([$id_komponen]);
+                $komponen_lama = $stmt->fetch();
+
+                if (!$komponen_lama) {
+                    throw new RuntimeException('Komponen tidak ditemukan.');
+                }
+
+                $path_gambar = $path_gambar_baru ?? $komponen_lama['gambar_path'];
+                $stmt = $koneksi->prepare(
+                    "UPDATE komponen
+                     SET nama_komponen = ?, satuan = ?, gambar_path = ?
+                     WHERE id = ?"
+                );
+                $stmt->execute([$nama, $satuan, $path_gambar, $id_komponen]);
+
+                if ($path_gambar_baru && $komponen_lama['gambar_path']) {
+                    hapusGambarKomponen($komponen_lama['gambar_path']);
+                }
+
+                header('Location: komponen.php?status=diperbarui');
+                exit;
+            }
+
             $stmt = $koneksi->prepare(
-                "INSERT INTO komponen (nama_komponen, satuan)
-                 VALUES (?, ?)"
+                "INSERT INTO komponen (nama_komponen, satuan, gambar_path)
+                 VALUES (?, ?, ?)"
             );
-            $stmt->execute([$nama, $satuan]);
+            $stmt->execute([$nama, $satuan, $path_gambar_baru]);
 
             header('Location: komponen.php?berhasil=1');
             exit;
         } catch (PDOException $e) {
+            if ($path_gambar_baru) {
+                hapusGambarKomponen($path_gambar_baru);
+            }
+            error_log('Gagal menyimpan komponen: ' . $e->getMessage());
             if ($e->getCode() === '23000') {
                 $pesan = 'Nama komponen sudah terdaftar.';
             } else {
-                $pesan = 'Gagal menambahkan komponen.';
+                $pesan = $aksi === 'edit' ? 'Gagal mengedit komponen.' : 'Gagal menambahkan komponen.';
             }
+            $jenis_pesan = 'error';
+        } catch (RuntimeException $e) {
+            if ($path_gambar_baru) {
+                hapusGambarKomponen($path_gambar_baru);
+            }
+            $pesan = $e->getMessage();
             $jenis_pesan = 'error';
         }
     }
@@ -36,6 +136,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 if (isset($_GET['berhasil'])) {
     $pesan = 'Komponen berhasil ditambahkan.';
+    $jenis_pesan = 'success';
+} elseif (($_GET['status'] ?? '') === 'diperbarui') {
+    $pesan = 'Komponen berhasil diperbarui.';
     $jenis_pesan = 'success';
 }
 
@@ -147,6 +250,49 @@ input:focus {
     box-shadow: 0 0 0 2px #176568;
 }
 
+.pratinjau-gambar, .gambar-komponen {
+    width: 72px;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 12px;
+    background: #dce5e3;
+}
+
+.pratinjau-gambar {
+    display: none;
+    margin: 0 0 14px;
+}
+
+.tanpa-gambar {
+    color: #617675;
+    font-size: 13px;
+}
+
+.edit-input {
+    width: 100%;
+    max-width: 220px;
+    min-width: 110px;
+    margin: 0;
+    padding: 10px 12px;
+}
+
+.input-gambar-edit {
+    max-width: 240px;
+    padding: 8px;
+    font-size: 12px;
+}
+
+.catatan-gambar-edit {
+    display: block;
+    margin: 6px 0;
+    color: #617675;
+    font-size: 12px;
+}
+
+.aksi-komponen {
+    min-width: 260px;
+}
+
 button {
     padding: 13px 22px;
     margin-top: 10px;
@@ -245,7 +391,7 @@ tbody tr:hover {
             </div>
         <?php endif; ?>
 
-        <form method="POST">
+        <form method="POST" enctype="multipart/form-data">
             <label for="nama_komponen">Nama Komponen</label><br>
             <input
                 type="text"
@@ -266,6 +412,16 @@ tbody tr:hover {
                 required
             >
 
+            <label for="gambar">Gambar Komponen <span class="tanpa-gambar">(opsional)</span></label>
+            <input
+                type="file"
+                id="gambar"
+                name="gambar"
+                accept="image/jpeg,image/png,image/webp"
+            >
+            <img id="pratinjau-gambar" class="pratinjau-gambar" alt="Pratinjau gambar komponen">
+            <small>Format JPG, PNG, atau WebP. Maksimal 2 MB.</small>
+
             <br>
             <button type="submit">Tambah Komponen</button>
         </form>
@@ -278,8 +434,10 @@ tbody tr:hover {
             <thead>
                 <tr>
                     <th>No.</th>
+                    <th>Gambar</th>
                     <th>Nama Komponen</th>
                     <th>Satuan</th>
+                    <th>Aksi</th>
                 </tr>
             </thead>
 
@@ -288,13 +446,70 @@ tbody tr:hover {
                     <?php foreach ($daftar_komponen as $i => $komponen): ?>
                         <tr>
                             <td><?= $i + 1 ?></td>
-                            <td><?= aman($komponen['nama_komponen']) ?></td>
-                            <td><?= aman($komponen['satuan']) ?></td>
+                            <td>
+                                <img
+                                    id="gambar-komponen-<?= aman($komponen['id']) ?>"
+                                    class="gambar-komponen"
+                                    src="<?= aman($komponen['gambar_path'] ?? '') ?>"
+                                    alt="<?= aman($komponen['nama_komponen']) ?>"
+                                    <?= empty($komponen['gambar_path']) ? 'hidden' : '' ?>
+                                >
+                                <span
+                                    id="tanpa-gambar-<?= aman($komponen['id']) ?>"
+                                    class="tanpa-gambar"
+                                    <?= !empty($komponen['gambar_path']) ? 'hidden' : '' ?>
+                                >Belum ada</span>
+                            </td>
+                            <td>
+                                <input
+                                    form="edit-komponen-<?= aman($komponen['id']) ?>"
+                                    class="edit-input"
+                                    type="text"
+                                    name="nama_komponen"
+                                    value="<?= aman($komponen['nama_komponen']) ?>"
+                                    maxlength="100"
+                                    required
+                                    aria-label="Nama komponen"
+                                >
+                            </td>
+                            <td>
+                                <input
+                                    form="edit-komponen-<?= aman($komponen['id']) ?>"
+                                    class="edit-input"
+                                    type="text"
+                                    name="satuan"
+                                    value="<?= aman($komponen['satuan']) ?>"
+                                    maxlength="30"
+                                    required
+                                    aria-label="Satuan"
+                                >
+                            </td>
+                            <td class="aksi-komponen">
+                                <form
+                                    id="edit-komponen-<?= aman($komponen['id']) ?>"
+                                    method="POST"
+                                    enctype="multipart/form-data"
+                                >
+                                    <input type="hidden" name="aksi" value="edit">
+                                    <input type="hidden" name="id_komponen" value="<?= aman($komponen['id']) ?>">
+                                </form>
+                                <input
+                                    form="edit-komponen-<?= aman($komponen['id']) ?>"
+                                    class="edit-input input-gambar-edit"
+                                    type="file"
+                                    name="gambar"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    data-komponen="<?= aman($komponen['id']) ?>"
+                                    aria-label="Ganti gambar komponen"
+                                >
+                                <small class="catatan-gambar-edit">Pilih gambar baru jika ingin menggantinya.</small>
+                                <button type="submit" form="edit-komponen-<?= aman($komponen['id']) ?>">Simpan perubahan</button>
+                            </td>
                         </tr>
                     <?php endforeach; ?>
                 <?php else: ?>
                     <tr>
-                        <td colspan="3">Belum ada komponen.</td>
+                        <td colspan="5">Belum ada komponen.</td>
                     </tr>
                 <?php endif; ?>
             </tbody>
@@ -302,5 +517,37 @@ tbody tr:hover {
     </section>
 </main>
 
+<script>
+document.getElementById('gambar').addEventListener('change', function () {
+    const pratinjau = document.getElementById('pratinjau-gambar');
+    const berkas = this.files[0];
+
+    if (!berkas) {
+        pratinjau.removeAttribute('src');
+        pratinjau.style.display = 'none';
+        return;
+    }
+
+    pratinjau.src = URL.createObjectURL(berkas);
+    pratinjau.style.display = 'block';
+});
+
+document.querySelectorAll('input[type="file"][data-komponen]').forEach(function (input) {
+    input.addEventListener('change', function () {
+        const id = this.dataset.komponen;
+        const gambar = document.getElementById('gambar-komponen-' + id);
+        const pesan = document.getElementById('tanpa-gambar-' + id);
+        const berkas = this.files[0];
+
+        if (!berkas) {
+            return;
+        }
+
+        gambar.src = URL.createObjectURL(berkas);
+        gambar.hidden = false;
+        pesan.hidden = true;
+    });
+});
+</script>
 </body>
 </html>

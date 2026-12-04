@@ -1,6 +1,11 @@
 # Environment dan data rahasia
 .env
 
+# Gambar komponen yang diunggah pengguna (aturan .htaccess tetap dilacak)
+/src/uploads/komponen/*
+!/src/uploads/komponen/.htaccess
+!/src/uploads/komponen/.gitkeep
+
 # Git
 .git
 

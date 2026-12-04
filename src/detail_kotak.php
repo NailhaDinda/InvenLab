@@ -17,33 +17,116 @@ $daftar_komponen = $koneksi->query(
 $id_kotak = (int) ($_GET['id_kotak'] ?? $_POST['id_kotak'] ?? 0);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $id_komponen = (int) ($_POST['id_komponen'] ?? 0);
-    $jumlah = filter_var(
-        $_POST['jumlah'] ?? null,
-        FILTER_VALIDATE_INT
-    );
+    $aksi = $_POST['aksi'] ?? 'tambah';
 
-    if ($id_kotak <= 0 || $id_komponen <= 0 || $jumlah === false || $jumlah === null || $jumlah <= 0) {
-        $pesan = 'Pilih kotak, komponen, dan jumlah yang valid.';
+    if ($id_kotak <= 0) {
+        $pesan = 'Pilih kotak yang valid.';
         $jenis_pesan = 'error';
-    } else {
-        try {
-            $stmt = $koneksi->prepare(
-                "INSERT INTO detail_kotak (id_kotak, id_komponen, jumlah)
-                 VALUES (?, ?, ?)"
-            );
-            $stmt->execute([$id_kotak, $id_komponen, $jumlah]);
+    } elseif ($aksi === 'ubah_jumlah') {
+        $id_detail = filter_var($_POST['id_detail'] ?? null, FILTER_VALIDATE_INT);
+        $jumlah = filter_var($_POST['jumlah'] ?? null, FILTER_VALIDATE_INT);
 
-            header('Location: detail_kotak.php?id_kotak=' . $id_kotak . '&berhasil=1');
-            exit;
-        } catch (PDOException $e) {
-            if ($e->getCode() === '23000') {
-                $pesan = 'Komponen tersebut sudah ada di kotak ini.';
-            } else {
-                $pesan = 'Gagal menambahkan komponen.';
-            }
+        if ($id_detail === false || $id_detail === null || $id_detail <= 0 || $jumlah === false || $jumlah === null || $jumlah <= 0) {
+            $pesan = 'Jumlah komponen harus berupa bilangan bulat lebih dari 0.';
             $jenis_pesan = 'error';
+        } else {
+            try {
+                $stmt = $koneksi->prepare(
+                    "UPDATE detail_kotak SET jumlah = ? WHERE id = ? AND id_kotak = ?"
+                );
+                $stmt->execute([$jumlah, $id_detail, $id_kotak]);
+
+                if ($stmt->rowCount() === 0) {
+                    $cek = $koneksi->prepare(
+                        "SELECT id FROM detail_kotak WHERE id = ? AND id_kotak = ?"
+                    );
+                    $cek->execute([$id_detail, $id_kotak]);
+                    if (!$cek->fetch()) {
+                        throw new RuntimeException('Komponen tidak ditemukan pada kotak ini.');
+                    }
+                }
+
+                header('Location: detail_kotak.php?id_kotak=' . $id_kotak . '&status=jumlah_diperbarui');
+                exit;
+            } catch (PDOException $e) {
+                error_log('Gagal mengubah jumlah isi kotak: ' . $e->getMessage());
+                $pesan = 'Gagal mengubah jumlah komponen.';
+                $jenis_pesan = 'error';
+            } catch (RuntimeException $e) {
+                $pesan = $e->getMessage();
+                $jenis_pesan = 'error';
+            }
         }
+    } elseif ($aksi === 'hapus') {
+        $id_detail = filter_var($_POST['id_detail'] ?? null, FILTER_VALIDATE_INT);
+
+        if ($id_detail === false || $id_detail === null || $id_detail <= 0) {
+            $pesan = 'Komponen yang dipilih tidak valid.';
+            $jenis_pesan = 'error';
+        } else {
+            try {
+                $stmt = $koneksi->prepare(
+                    "DELETE FROM detail_kotak WHERE id = ? AND id_kotak = ?"
+                );
+                $stmt->execute([$id_detail, $id_kotak]);
+
+                if ($stmt->rowCount() === 0) {
+                    throw new RuntimeException('Komponen tidak ditemukan pada kotak ini.');
+                }
+
+                header('Location: detail_kotak.php?id_kotak=' . $id_kotak . '&status=komponen_dihapus');
+                exit;
+            } catch (PDOException $e) {
+                error_log('Gagal menghapus isi kotak: ' . $e->getMessage());
+                $pesan = 'Gagal menghapus komponen dari kotak.';
+                $jenis_pesan = 'error';
+            } catch (RuntimeException $e) {
+                $pesan = $e->getMessage();
+                $jenis_pesan = 'error';
+            }
+        }
+    } elseif ($aksi === 'tambah') {
+        $id_komponen = (int) ($_POST['id_komponen'] ?? 0);
+        $jumlah = filter_var($_POST['jumlah'] ?? null, FILTER_VALIDATE_INT);
+
+        if ($id_komponen <= 0 || $jumlah === false || $jumlah === null || $jumlah <= 0) {
+            $pesan = 'Pilih komponen dan jumlah yang valid.';
+            $jenis_pesan = 'error';
+        } else {
+            try {
+                $stmt = $koneksi->prepare(
+                    "INSERT INTO detail_kotak (id_kotak, id_komponen, jumlah)
+                     VALUES (?, ?, ?)"
+                );
+                $stmt->execute([$id_kotak, $id_komponen, $jumlah]);
+
+                header('Location: detail_kotak.php?id_kotak=' . $id_kotak . '&berhasil=1');
+                exit;
+            } catch (PDOException $e) {
+                if ($e->getCode() === '23000') {
+                    $pesan = 'Komponen tersebut sudah ada di kotak ini.';
+                } else {
+                    $pesan = 'Gagal menambahkan komponen.';
+                }
+                $jenis_pesan = 'error';
+            }
+        }
+    } else {
+        $pesan = 'Aksi tidak dikenali.';
+        $jenis_pesan = 'error';
+    }
+}
+
+if (isset($_GET['status'])) {
+    $pesan_status = [
+        'berhasil' => 'Komponen berhasil ditambahkan ke kotak.',
+        'jumlah_diperbarui' => 'Jumlah komponen berhasil diperbarui.',
+        'komponen_dihapus' => 'Komponen berhasil dihapus dari kotak.',
+    ];
+
+    if (isset($pesan_status[$_GET['status']])) {
+        $pesan = $pesan_status[$_GET['status']];
+        $jenis_pesan = 'success';
     }
 }
 
@@ -56,7 +139,7 @@ $isi_kotak = [];
 
 if ($id_kotak > 0) {
     $stmt = $koneksi->prepare(
-        "SELECT dk.id, k.nama_komponen, k.satuan, dk.jumlah
+        "SELECT dk.id, k.nama_komponen, k.satuan, k.gambar_path, dk.jumlah
          FROM detail_kotak dk
          JOIN komponen k ON dk.id_komponen = k.id
          WHERE dk.id_kotak = ?
@@ -166,6 +249,62 @@ select, input {
     color: #173f40;
     box-shadow: inset 3px 3px 7px rgba(29,65,63,.12),
                 inset -3px -3px 7px rgba(255,255,255,.8);
+}
+
+.pratinjau-komponen, .gambar-komponen {
+    width: 72px;
+    height: 72px;
+    object-fit: cover;
+    border-radius: 12px;
+    background: #dce5e3;
+}
+
+.pratinjau-komponen {
+    display: none;
+    margin: 0 0 12px;
+}
+
+.tanpa-gambar {
+    color: #617675;
+    font-size: 13px;
+}
+
+.form-ubah-jumlah label {
+    margin: 0;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.kolom-aksi {
+    min-width: 230px;
+}
+
+.form-ubah-jumlah {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.form-ubah-jumlah input {
+    width: 88px;
+    max-width: none;
+    margin: 0;
+    padding: 10px 12px;
+}
+
+.form-ubah-jumlah button,
+.form-hapus button {
+    margin: 0;
+    padding: 10px 14px;
+}
+
+.form-hapus {
+    margin: 8px 0 0;
+}
+
+.form-hapus button {
+    background: #a83232;
 }
 
 select:focus, input:focus {
@@ -307,6 +446,7 @@ tbody tr:hover {
 
                 <form method="POST">
                     <input type="hidden" name="id_kotak" value="<?= $id_kotak ?>">
+                    <input type="hidden" name="aksi" value="tambah">
 
                     <label for="id_komponen">Nama Komponen</label>
 
@@ -314,11 +454,16 @@ tbody tr:hover {
                         <option value="">-- Pilih Komponen --</option>
 
                         <?php foreach ($daftar_komponen as $komponen): ?>
-                            <option value="<?= $komponen['id'] ?>">
+                            <option value="<?= $komponen['id'] ?>" data-gambar="<?= aman($komponen['gambar_path'] ?? '') ?>">
                                 <?= aman($komponen['nama_komponen']) ?>
                             </option>
                         <?php endforeach; ?>
                     </select>
+
+                    <div id="informasi-gambar-komponen" aria-live="polite">
+                        <p id="pesan-gambar-komponen" class="tanpa-gambar">Pilih komponen untuk melihat gambarnya.</p>
+                        <img id="pratinjau-komponen" class="pratinjau-komponen" alt="Pratinjau komponen yang dipilih">
+                    </div>
 
                     <label for="jumlah">Jumlah</label>
                     <input
@@ -340,9 +485,11 @@ tbody tr:hover {
                     <thead>
                         <tr>
                             <th>No.</th>
+                            <th>Gambar</th>
                             <th>Komponen</th>
                             <th>Jumlah</th>
                             <th>Satuan</th>
+                            <th>Aksi</th>
                         </tr>
                     </thead>
 
@@ -351,14 +498,50 @@ tbody tr:hover {
                             <?php foreach ($isi_kotak as $i => $item): ?>
                                 <tr>
                                     <td><?= $i + 1 ?></td>
+                                    <td>
+                                        <?php if (!empty($item['gambar_path'])): ?>
+                                            <img class="gambar-komponen" src="<?= aman($item['gambar_path']) ?>" alt="<?= aman($item['nama_komponen']) ?>">
+                                        <?php else: ?>
+                                            <span class="tanpa-gambar">Belum ada</span>
+                                        <?php endif; ?>
+                                    </td>
                                     <td><?= aman($item['nama_komponen']) ?></td>
-                                    <td><?= aman($item['jumlah']) ?></td>
+                                    <td>
+                                        <form method="POST" class="form-ubah-jumlah">
+                                            <input type="hidden" name="aksi" value="ubah_jumlah">
+                                            <input type="hidden" name="id_kotak" value="<?= $id_kotak ?>">
+                                            <input type="hidden" name="id_detail" value="<?= aman($item['id']) ?>">
+                                            <label class="tanpa-gambar" for="jumlah-<?= aman($item['id']) ?>">Jumlah baru</label>
+                                            <input
+                                                type="number"
+                                                id="jumlah-<?= aman($item['id']) ?>"
+                                                name="jumlah"
+                                                value="<?= aman($item['jumlah']) ?>"
+                                                min="1"
+                                                required
+                                                aria-label="Jumlah <?= aman($item['nama_komponen']) ?>"
+                                            >
+                                            <button type="submit">Simpan</button>
+                                        </form>
+                                    </td>
                                     <td><?= aman($item['satuan']) ?></td>
+                                    <td class="kolom-aksi">
+                                        <form
+                                            method="POST"
+                                            class="form-hapus"
+                                            onsubmit="return confirm('Hapus komponen ini dari kotak?')"
+                                        >
+                                            <input type="hidden" name="aksi" value="hapus">
+                                            <input type="hidden" name="id_kotak" value="<?= $id_kotak ?>">
+                                            <input type="hidden" name="id_detail" value="<?= aman($item['id']) ?>">
+                                            <button type="submit">Hapus</button>
+                                        </form>
+                                    </td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <td colspan="4">Belum ada komponen di kotak ini.</td>
+                                <td colspan="6">Belum ada komponen di kotak ini.</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>
@@ -373,5 +556,31 @@ tbody tr:hover {
 
 </main>
 
+<script>
+const pilihanKomponen = document.getElementById('id_komponen');
+if (pilihanKomponen) {
+    pilihanKomponen.addEventListener('change', function () {
+        const gambar = this.selectedOptions[0]?.dataset.gambar || '';
+        const pratinjau = document.getElementById('pratinjau-komponen');
+        const pesan = document.getElementById('pesan-gambar-komponen');
+
+        if (!this.value) {
+            pratinjau.removeAttribute('src');
+            pratinjau.style.display = 'none';
+            pesan.textContent = 'Pilih komponen untuk melihat gambarnya.';
+            pesan.style.display = 'block';
+        } else if (gambar) {
+            pratinjau.src = gambar;
+            pratinjau.style.display = 'block';
+            pesan.style.display = 'none';
+        } else {
+            pratinjau.removeAttribute('src');
+            pratinjau.style.display = 'none';
+            pesan.textContent = 'Komponen ini belum memiliki gambar.';
+            pesan.style.display = 'block';
+        }
+    });
+}
+</script>
 </body>
 </html>
